@@ -72,9 +72,9 @@ _PasswordStrengthResult _passwordStrength(String password) {
 }
 
 class RegistrationScreen extends StatefulWidget {
-  const RegistrationScreen({super.key, FirebaseAuth? auth}) : _auth = auth;
+  const RegistrationScreen({super.key, this.auth});
 
-  final FirebaseAuth? _auth;
+  final FirebaseAuth? auth;
 
   @override
   State<RegistrationScreen> createState() => _RegistrationScreenState();
@@ -87,7 +87,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  late final FirebaseAuth _auth = widget._auth ?? FirebaseAuth.instance;
+  late final FirebaseAuth _auth = widget.auth ?? FirebaseAuth.instance;
 
   _RegistrationMethod _method = _RegistrationMethod.email;
   bool _obscurePassword = true;
@@ -309,7 +309,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               verificationId: verificationId,
               phoneNumber: phone,
               fullName: _fullNameController.text.trim(),
-              auth: widget._auth,
+              auth: widget.auth,
             ),
           ),
         );
@@ -710,7 +710,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 _ExistingAccountRow(
                   onLogin: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => LoginScreen(auth: widget._auth),
+                      builder: (_) => LoginScreen(auth: widget.auth),
                     ),
                   ),
                 ),

@@ -16,17 +16,17 @@ class HomeScreen extends StatelessWidget {
     required this.email,
     this.displayName,
     this.emailVerified = false,
-    FirebaseAuth? auth,
-  }) : _auth = auth;
+    this.auth,
+  });
 
   final String email;
   final String? displayName;
   final bool emailVerified;
-  final FirebaseAuth? _auth;
+  final FirebaseAuth? auth;
 
   @override
   Widget build(BuildContext context) {
-    final auth = _auth ?? FirebaseAuth.instance;
+    final firebaseAuth = auth ?? FirebaseAuth.instance;
     final name = (displayName ?? '').trim();
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -103,7 +103,8 @@ class HomeScreen extends StatelessWidget {
                     if (!emailVerified)
                       GestureDetector(
                         onTap: () async {
-                          await auth.currentUser?.sendEmailVerification();
+                          await firebaseAuth.currentUser
+                              ?.sendEmailVerification();
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -124,7 +125,7 @@ class HomeScreen extends StatelessWidget {
               AvenPrimaryButton(
                 label: 'Log out',
                 onPressed: () async {
-                  await auth.signOut();
+                  await firebaseAuth.signOut();
                   // The auth gate rebuilds to Registration on its own.
                 },
               ),

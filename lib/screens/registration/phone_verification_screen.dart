@@ -17,13 +17,13 @@ class PhoneVerificationScreen extends StatefulWidget {
     required this.verificationId,
     required this.phoneNumber,
     required this.fullName,
-    FirebaseAuth? auth,
-  }) : _auth = auth;
+    this.auth,
+  });
 
   final String verificationId;
   final String phoneNumber;
   final String fullName;
-  final FirebaseAuth? _auth;
+  final FirebaseAuth? auth;
 
   @override
   State<PhoneVerificationScreen> createState() =>
@@ -32,7 +32,7 @@ class PhoneVerificationScreen extends StatefulWidget {
 
 class _PhoneVerificationScreenState extends State<PhoneVerificationScreen> {
   final _codeController = TextEditingController();
-  late final FirebaseAuth _auth = widget._auth ?? FirebaseAuth.instance;
+  late final FirebaseAuth _auth = widget.auth ?? FirebaseAuth.instance;
 
   bool _isSubmitting = false;
   String? _submitError;

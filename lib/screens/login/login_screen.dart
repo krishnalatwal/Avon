@@ -12,9 +12,9 @@ import '../../widgets/aven_text_field.dart';
 /// just pops itself. "Forgot password?" sends a reset email to the
 /// address typed above.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, FirebaseAuth? auth}) : _auth = auth;
+  const LoginScreen({super.key, this.auth});
 
-  final FirebaseAuth? _auth;
+  final FirebaseAuth? auth;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -24,7 +24,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  late final FirebaseAuth _auth = widget._auth ?? FirebaseAuth.instance;
+  late final FirebaseAuth _auth = widget.auth ?? FirebaseAuth.instance;
 
   bool _obscurePassword = true;
   bool _isSubmitting = false;
