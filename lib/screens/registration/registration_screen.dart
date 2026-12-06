@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:country_picker/country_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../theme/app_colors.dart';
 import '../../theme/app_text_styles.dart';
@@ -9,7 +10,8 @@ import '../../widgets/aven_checkbox_row.dart';
 import '../../widgets/aven_primary_button.dart';
 import '../../widgets/aven_social_button.dart';
 import '../../widgets/aven_text_field.dart';
-import '../home/home_screen.dart';
+import '../login/login_screen.dart';
+import 'phone_verification_screen.dart';
 
 enum _RegistrationMethod { email, phone }
 
@@ -136,6 +138,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   String? _validatePhone(String? value) {
     if (value == null || value.trim().isEmpty) {
+      // Optional as a recovery phone in email mode, required as the
+      // sign-up method in phone mode.
+      if (_method == _RegistrationMethod.phone) {
+        return 'Phone number is required';
+      }
       return null;
     }
     final digits = value.replaceAll(RegExp(r'\D'), '');
@@ -197,12 +204,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       await credential.user?.updateDisplayName(_fullNameController.text.trim());
       await credential.user?.sendEmailVerification();
 
-      if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => HomeScreen(email: _emailController.text.trim()),
-        ),
-      );
+      // Signed in — the auth gate in main rebuilds to Home on its own.
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       setState(() => _submitError = _authErrorMessage(e));
@@ -215,15 +217,121 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     switch (e.code) {
       case 'email-already-in-use':
         return 'An account already exists for this email.';
+      case 'account-exists-with-different-credential':
+        return 'An account already exists for this email. Try logging in with email instead.';
       case 'invalid-email':
         return 'Enter a valid email address.';
       case 'weak-password':
         return 'Choose a stronger password.';
+      case 'invalid-phone-number':
+        return 'Enter a valid phone number.';
+      case 'too-many-requests':
+        return 'Too many attempts. Try again later.';
       case 'network-request-failed':
         return 'Network error. Check your connection and try again.';
       default:
         return 'Something went wrong. Please try again.';
     }
+  }
+
+  /// Google sign-in: the account picker, then a Firebase credential.
+  /// Returns silently when the user cancels the picker. Needs the
+  /// Android SHA-1 registered in the Firebase console — if sign-in
+  /// fails with ApiException 10, that is the missing step.
+  Future<void> _onGoogleSignIn() async {
+    if (_isSubmitting) return;
+    setState(() {
+      _isSubmitting = true;
+      _submitError = null;
+    });
+    try {
+      final googleUser = await GoogleSignIn().signIn();
+      if (googleUser == null) return; // user cancelled the picker
+      final googleAuth = await googleUser.authentication;
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+      await _auth.signInWithCredential(credential);
+      // Signed in — the auth gate rebuilds to Home on its own.
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _submitError = _authErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  /// Phone sign-up: texts a verification code to the number, then opens
+  /// the code screen. Needs Phone sign-in enabled in the Firebase
+  /// console, and a real phone to receive the SMS.
+  Future<void> _onSendPhoneCode() async {
+    final isFormValid = _formKey.currentState!.validate();
+    setState(() => _showTermsError = !_agreedToTerms);
+    if (!isFormValid || !_agreedToTerms) return;
+
+    final phone =
+        '+${_selectedCountry.phoneCode}${_phoneController.text.replaceAll(RegExp(r'\D'), '')}';
+    setState(() {
+      _isSubmitting = true;
+      _submitError = null;
+    });
+    await _auth.verifyPhoneNumber(
+      phoneNumber: phone,
+      verificationCompleted: (PhoneAuthCredential credential) async {
+        // Auto-verified (Android auto-retrieval): sign in directly.
+        try {
+          final userCredential = await _auth.signInWithCredential(credential);
+          if (_fullNameController.text.trim().isNotEmpty) {
+            await userCredential.user?.updateDisplayName(
+              _fullNameController.text.trim(),
+            );
+          }
+        } on FirebaseAuthException catch (e) {
+          if (mounted) setState(() => _submitError = _authErrorMessage(e));
+        } finally {
+          if (mounted) setState(() => _isSubmitting = false);
+        }
+      },
+      verificationFailed: (FirebaseAuthException e) {
+        if (!mounted) return;
+        setState(() {
+          _submitError = _authErrorMessage(e);
+          _isSubmitting = false;
+        });
+      },
+      codeSent: (String verificationId, int? resendToken) {
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PhoneVerificationScreen(
+              verificationId: verificationId,
+              phoneNumber: phone,
+              fullName: _fullNameController.text.trim(),
+              auth: widget._auth,
+            ),
+          ),
+        );
+      },
+      codeAutoRetrievalTimeout: (String verificationId) {},
+    );
+  }
+
+  void _showInfoDialog(String title, String body) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -238,7 +346,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _BrandBar(),
+                _BrandBar(
+                  onHelp: () => _showInfoDialog(
+                    'Need help?',
+                    'If creating an account fails, check your connection and that the email is not already registered. Passwords need at least 8 characters with a number or symbol.',
+                  ),
+                ),
                 const SizedBox(height: 40),
                 Text('Create your account', style: AppTextStyles.title),
                 const SizedBox(height: 12),
@@ -267,7 +380,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     ),
                   ),
                   label: 'Continue with Google',
-                  onPressed: () {},
+                  onPressed: _onGoogleSignIn,
                 ),
                 const SizedBox(height: 24),
                 Row(
@@ -342,30 +455,37 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   validator: _validateFullName,
                 ),
                 const SizedBox(height: 20),
-                Text('Email address', style: AppTextStyles.fieldLabel),
-                const SizedBox(height: 8),
-                AvenTextField(
-                  controller: _emailController,
-                  hintText: 'you@example.com',
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
-                  validator: _validateEmail,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  "We'll send a verification link to this address.",
-                  style: AppTextStyles.fieldGuidance,
-                ),
+                if (_method == _RegistrationMethod.email) ...[
+                  Text('Email address', style: AppTextStyles.fieldLabel),
+                  const SizedBox(height: 8),
+                  AvenTextField(
+                    controller: _emailController,
+                    hintText: 'you@example.com',
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
+                    validator: _validateEmail,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    "We'll send a verification link to this address.",
+                    style: AppTextStyles.fieldGuidance,
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Text.rich(
                   TextSpan(
                     style: AppTextStyles.fieldLabel,
                     children: [
-                      const TextSpan(text: 'Recovery phone'),
                       TextSpan(
-                        text: ' · Optional',
-                        style: AppTextStyles.fieldGuidance,
+                        text: _method == _RegistrationMethod.phone
+                            ? 'Phone number'
+                            : 'Recovery phone',
                       ),
+                      if (_method == _RegistrationMethod.email)
+                        TextSpan(
+                          text: ' · Optional',
+                          style: AppTextStyles.fieldGuidance,
+                        ),
                     ],
                   ),
                 ),
@@ -409,10 +529,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'A backup way to get in. Never used for marketing.',
+                  _method == _RegistrationMethod.phone
+                      ? "We'll text you a verification code."
+                      : 'A backup way to get in. Never used for marketing.',
                   style: AppTextStyles.fieldGuidance,
                 ),
                 const SizedBox(height: 20),
+                if (_method == _RegistrationMethod.email) ...[
                 Text('Password', style: AppTextStyles.fieldLabel),
                 const SizedBox(height: 8),
                 AvenTextField(
@@ -488,7 +611,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     label: 'A number or symbol',
                   ),
                 ],
+                ],
                 const SizedBox(height: 20),
+                if (_method == _RegistrationMethod.email) ...[
                 Text('Confirm password', style: AppTextStyles.fieldLabel),
                 const SizedBox(height: 8),
                 AvenTextField(
@@ -513,6 +638,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     },
                   ),
                 ),
+                ],
                 const SizedBox(height: 24),
                 AvenCheckboxRow(
                   value: _agreedToTerms,
@@ -522,7 +648,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                       _showTermsError = false;
                     });
                   },
-                  label: _TermsLabel(),
+                  label: _TermsLabel(
+                    onTerms: () => _showInfoDialog(
+                      'Terms of Service',
+                      'Avon stores your name, email and optional recovery phone with Firebase Authentication, only to run your account. Your details are never sold, and are never used for marketing unless you opt in.',
+                    ),
+                    onPrivacy: () => _showInfoDialog(
+                      'Privacy Policy',
+                      'Your account details live in Firebase Authentication (Google). Avon never sees your password — Firebase stores it encrypted. The optional recovery phone is only used to help you get back into your account.',
+                    ),
+                  ),
                 ),
                 if (_showTermsError) ...[
                   const SizedBox(height: 6),
@@ -547,8 +682,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ],
                 const SizedBox(height: 24),
                 AvenPrimaryButton(
-                  label: 'Create account',
-                  onPressed: _onCreateAccount,
+                  label: _method == _RegistrationMethod.phone
+                      ? 'Send verification code'
+                      : 'Create account',
+                  onPressed: _method == _RegistrationMethod.phone
+                      ? _onSendPhoneCode
+                      : _onCreateAccount,
                   isLoading: _isSubmitting,
                 ),
                 const SizedBox(height: 14),
@@ -568,7 +707,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   ],
                 ),
                 const SizedBox(height: 40),
-                _ExistingAccountRow(),
+                _ExistingAccountRow(
+                  onLogin: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => LoginScreen(auth: widget._auth),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -579,6 +724,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 }
 
 class _BrandBar extends StatelessWidget {
+  const _BrandBar({required this.onHelp});
+
+  final VoidCallback onHelp;
+
   @override
   Widget build(BuildContext context) {
     return Row(
@@ -601,7 +750,7 @@ class _BrandBar extends StatelessWidget {
           ],
         ),
         GestureDetector(
-          onTap: () {},
+          onTap: onHelp,
           behavior: HitTestBehavior.opaque,
           child: Row(
             children: [
@@ -626,6 +775,11 @@ class _BrandBar extends StatelessWidget {
 }
 
 class _TermsLabel extends StatelessWidget {
+  const _TermsLabel({required this.onTerms, required this.onPrivacy});
+
+  final VoidCallback onTerms;
+  final VoidCallback onPrivacy;
+
   @override
   Widget build(BuildContext context) {
     return Text.rich(
@@ -636,13 +790,13 @@ class _TermsLabel extends StatelessWidget {
           TextSpan(
             text: 'Terms of Service',
             style: AppTextStyles.checkboxLink,
-            recognizer: TapGestureRecognizer()..onTap = () {},
+            recognizer: TapGestureRecognizer()..onTap = onTerms,
           ),
           const TextSpan(text: ' and '),
           TextSpan(
             text: 'Privacy Policy',
             style: AppTextStyles.checkboxLink,
-            recognizer: TapGestureRecognizer()..onTap = () {},
+            recognizer: TapGestureRecognizer()..onTap = onPrivacy,
           ),
           const TextSpan(text: '.'),
         ],
@@ -722,6 +876,10 @@ class _PasswordRequirement extends StatelessWidget {
 }
 
 class _ExistingAccountRow extends StatelessWidget {
+  const _ExistingAccountRow({required this.onLogin});
+
+  final VoidCallback onLogin;
+
   @override
   Widget build(BuildContext context) {
     return Center(
@@ -730,7 +888,7 @@ class _ExistingAccountRow extends StatelessWidget {
         children: [
           Text('Already have an account?', style: AppTextStyles.footer),
           GestureDetector(
-            onTap: () {},
+            onTap: onLogin,
             child: Text('Log in', style: AppTextStyles.footerLink),
           ),
         ],

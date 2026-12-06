@@ -1,5 +1,5 @@
-name: shotoregistrationpage
-description: "A new Flutter project."
+name: avon
+description: "Avon — a Flutter registration flow with Firebase Authentication (email/password, Google sign-in, phone verification)."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -38,6 +38,8 @@ dependencies:
   country_picker: ^2.0.28
   firebase_core: ^5.1.0
   firebase_auth: ^7.0.1
+  # Google sign-in (v6 API: GoogleSignIn().signIn()).
+  google_sign_in: ^6.2.1
 
 dev_dependencies:
   flutter_test:
